@@ -7,7 +7,7 @@ Tame oversized LLMs to fit your hardware. Memory-sizing math (weights, KV cache,
 | Command | What it does |
 | --- | --- |
 | `fit-models` | Searches Hugging Face live and ranks GGUF/MLX models that fit your memory budget (auto-detects VRAM / unified memory; `--tui` for an interactive slider view) |
-| `model-config` | Prints a model's `config.json` sizing specs (layers, KV heads, head_dim, KV bytes/token) |
+| `model-config` | Prints a model's `config.json` sizing specs (layers, KV heads, head_dim, KV bytes/token); `--tui` for a searchable model browser |
 
 ## Run
 

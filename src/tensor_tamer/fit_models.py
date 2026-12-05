@@ -24,6 +24,8 @@ from .hf import get_json, hf_models, hf_raw
 HF = "https://huggingface.co"
 M_QUANT = {"Q8_0": 1.06, "Q6_K": 1.28, "Q5_K_M": 1.35, "Q4_K_M": 1.23, "Q3_K_M": 1.5, "Q2_K": 1.7}
 BITS = {"Q8_0": 8, "Q6_K": 6, "Q5_K_M": 5, "Q4_K_M": 4, "Q3_K_M": 3, "Q2_K": 2}
+DEFAULT_LIBRARY = "mlx" if platform.system() == "Darwin" else "gguf"
+GUIDE = "docs/model-sizing-guide.md (https://github.com/kameshsampath/tensor-tamer/blob/main/docs/model-sizing-guide.md)"
 
 
 def detect_memory_gb() -> tuple[float, str]:
@@ -89,9 +91,10 @@ def fetch_model_specs(repo: str, *, library: str, quant: str) -> dict | None:
     try:
         files = get_json(f"{HF}/api/models/{repo}/tree/main?recursive=false")
         if library == "mlx":
-            # MLX repos ship quant variants as separate safetensors files; smallest is the lowest quant
+            # MLX repos ship one safetensors file per quant variant; smallest is the lowest quant
+            # (endswith excludes model.safetensors.index.json)
             qfiles = sorted(
-                (f for f in files if "model.safetensors" in f["path"]),
+                (f for f in files if f["path"].endswith(".safetensors")),
                 key=lambda f: f.get("size", 0),
             )[:1]
         else:
@@ -111,8 +114,8 @@ def size_model(spec: dict, *, ctx: int, slots: int, kv8: bool, runtime: float, b
     """Compute KV/total/fit for a spec at the given serving parameters."""
     B_kv = 1 if kv8 else 2
     KV = 2 * spec["L"] * spec["n_kv"] * spec["d_head"] * ctx * B_kv * slots / 1e9
-    total = spec["W"] + KV + runtime
-    return {**spec, "KV": KV, "total": total, "fits": total <= budget}
+    needed = spec["W"] + KV + runtime
+    return {**spec, "KV": KV, "needed": needed, "fits": needed <= budget}
 
 
 def collect_specs(library: str, search: str, limit: int, quant: str) -> list[dict]:
@@ -128,7 +131,8 @@ def collect_specs(library: str, search: str, limit: int, quant: str) -> list[dic
     return specs
 
 
-@click.command(help="List Hugging Face models that fit a memory budget (see docs/model-sizing-guide.md, sections 2-4).")
+@click.command(help="List Hugging Face models that fit a memory budget.",
+               epilog=f"Full math and worked examples: {GUIDE} (sections 2-4).")
 @click.option("--ram", type=float, default=None,
               help="Memory pool in GB: VRAM on a discrete-GPU PC, unified memory on a Mac (not total "
                    "system RAM). Auto-detected when omitted.")
@@ -138,7 +142,8 @@ def collect_specs(library: str, search: str, limit: int, quant: str) -> list[dic
 @click.option("--slots", type=int, default=1, show_default=True, help="Concurrent slots.")
 @click.option("--runtime", type=float, default=1.0, show_default=True, help="Engine overhead in GB.")
 @click.option("--kv8", is_flag=True, default=False, help="Use FP8 KV cache (halves KV memory).")
-@click.option("--library", type=click.Choice(["gguf", "mlx"]), default="gguf", show_default=True)
+@click.option("--library", type=click.Choice(["gguf", "mlx"]), default=DEFAULT_LIBRARY, show_default=True,
+              help="Model file format. Defaults to mlx on macOS, gguf elsewhere.")
 @click.option("--quant", type=click.Choice(list(M_QUANT)), default="Q4_K_M", show_default=True,
               help="GGUF quant to size for.")
 @click.option("--search", default="", help="Optional text search, e.g. 'qwen coder'.")
@@ -172,10 +177,10 @@ def main(ram, budget_pct, ctx, slots, runtime, kv8, library, quant, search, limi
     except Exception as exc:
         raise click.ClickException(f"failed to list models from Hugging Face: {exc}")
     rows = [size_model(s, ctx=ctx, slots=slots, kv8=kv8, runtime=runtime, budget=budget) for s in specs]
-    rows.sort(key=lambda r: (not r["fits"], r["total"]))
-    click.echo(f"{'model':<55} {'W_GB':>7} {'KV_GB':>7} {'total':>7}  verdict")
+    rows.sort(key=lambda r: (not r["fits"], r["needed"]))
+    click.echo(f"{'model':<55} {'W_GB':>7} {'KV_GB':>7} {'RAM_GB':>7}  verdict")
     for r in rows[:20]:
-        click.echo(f"{r['repo']:<55} {r['W']:>7.1f} {r['KV']:>7.2f} {r['total']:>7.1f}  {'FITS' if r['fits'] else 'over'}")
+        click.echo(f"{r['repo']:<55} {r['W']:>7.1f} {r['KV']:>7.2f} {r['needed']:>7.1f}  {'FITS' if r['fits'] else 'over'}")
     n_fit = sum(1 for r in rows if r["fits"])
     click.echo(f"\n{n_fit} of {len(rows)} candidates fit the budget.")
 

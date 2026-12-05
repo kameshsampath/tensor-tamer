@@ -4,20 +4,36 @@
 from __future__ import annotations
 
 import json
+import os
 
 import click
 
+from .fit_models import GUIDE
 from .hf import extract_sizing_specs, fetch_hf_config
 
 
-@click.command(help="Inspect Hugging Face model config.json for LLM/VLM sizing (guide section 4.1).")
-@click.argument("model", metavar="MODEL")
+@click.command(help="Inspect a Hugging Face model's config.json for LLM/VLM sizing.",
+               epilog=f"Guide section 4.1: {GUIDE}")
+@click.argument("model", required=False, metavar="MODEL")
 @click.option("--ref", default="main", show_default=True, help="Branch, tag, or commit SHA.")
 @click.option("--token", default=None, help="HF token for gated/private models (or set HF_TOKEN).")
 @click.option("--raw", is_flag=True, default=False, help="Print full raw config.json instead of extracted specs.")
-def main(model: str, ref: str, token: str | None, raw: bool):
-    import os
+@click.option("--tui", is_flag=True, default=False,
+              help="Interactive search UI (needs the 'tui' dependency group). MODEL becomes the initial search.")
+def main(model: str | None, ref: str, token: str | None, raw: bool, tui: bool):
     token = token or os.environ.get("HF_TOKEN")
+    if tui:
+        try:
+            from .config_tui import run_config_tui
+        except ImportError:
+            raise click.ClickException(
+                "the TUI needs the 'tui' dependency group: "
+                "uv run --group tui model-config --tui  (or: uvx --with textual --from git+... model-config --tui)"
+            )
+        run_config_tui(search=model or "", token=token, raw=raw)
+        return
+    if not model:
+        raise click.UsageError("MODEL is required unless --tui is given.")
     try:
         cfg = fetch_hf_config(model, ref=ref, token=token)
     except RuntimeError as exc:

@@ -10,7 +10,7 @@ from __future__ import annotations
 from textual import work
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, DataTable, Header, Footer, Input, Label, Select, Switch
+from textual.widgets import Button, DataTable, Header, Footer, Input, Label, LoadingIndicator, Select, Static, Switch
 from rich.text import Text
 
 from .fit_models import M_QUANT, collect_specs, size_model
@@ -25,6 +25,8 @@ class FitModelsApp(App):
     Label { width: auto; padding: 0 1; }
     Input { width: 10; }
     DataTable { height: 1fr; }
+    #details { height: auto; padding: 0 1; color: $text-muted; }
+    #loading { height: 1; display: none; }
     """
 
     def __init__(self, *, ram: float, budget_pct: float, ctx: int, slots: int, runtime: float,
@@ -58,19 +60,44 @@ class FitModelsApp(App):
                 yield Input(value=str(i["runtime"]), type="number", id="runtime")
                 yield Label("kv8")
                 yield Switch(value=i["kv8"], id="kv8")
+        yield LoadingIndicator(id="loading")
         yield DataTable(id="table")
+        yield Static("", id="details")
         yield Footer()
 
     def on_mount(self) -> None:
         table = self.query_one("#table", DataTable)
-        table.add_columns("model", "W_GB", "KV_GB", "total", "verdict")
+        table.add_columns("model", "W_GB", "KV_GB", "RAM_GB", "verdict")
+        table.cursor_type = "row"
         self.load_models()
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        p = self._params()
+        repo = str(event.row_key.value) if event.row_key else ""
+        if not repo or repo not in {s["repo"] for s in self.specs}:
+            return
+        if self.library == "mlx":
+            hint = f"serve: mlx_lm / LM Studio with {repo}  |  quick test: mlx_lm.generate --model {repo}"
+        else:
+            hint = (f"serve: lms load {repo} --context-length {p['ctx']}   "
+                    f"(ollama: Modelfile 'PARAMETER num_ctx {p['ctx']}')")
+        self.query_one("#details", Static).update(hint)
 
     @work(exclusive=True, thread=True)
     def load_models(self) -> None:
+        self.app.call_from_thread(self._set_loading, True)
         quant = self.query_one("#quant", Select).value
-        self.specs = collect_specs(self.library, self.search, self.limit, quant)
-        self.app.call_from_thread(self.refresh_table)
+        try:
+            self.specs = collect_specs(self.library, self.search, self.limit, quant)
+        finally:
+            self.app.call_from_thread(self._finish_load)
+
+    def _set_loading(self, on: bool) -> None:
+        self.query_one("#loading", LoadingIndicator).display = on
+
+    def _finish_load(self) -> None:
+        self._set_loading(False)
+        self.refresh_table()
 
     def _num(self, wid: str, cast, fallback, lo=None, hi=None):
         try:
@@ -99,12 +126,12 @@ class FitModelsApp(App):
         budget = p["budget_pct"] * self.ram
         rows = [size_model(s, ctx=p["ctx"], slots=p["slots"], kv8=p["kv8"],
                            runtime=p["runtime"], budget=budget) for s in self.specs]
-        rows.sort(key=lambda r: (not r["fits"], r["total"]))
+        rows.sort(key=lambda r: (not r["fits"], r["needed"]))
         table = self.query_one("#table", DataTable)
         table.clear()
         for r in rows[:50]:
             verdict = Text("FITS", style="bold green") if r["fits"] else Text("over", style="red")
-            table.add_row(r["repo"], f"{r['W']:.1f}", f"{r['KV']:.2f}", f"{r['total']:.1f}", verdict)
+            table.add_row(r["repo"], f"{r['W']:.1f}", f"{r['KV']:.2f}", f"{r['needed']:.1f}", verdict, key=r["repo"])
         self.sub_title = (f"budget {p['budget_pct']:.0%} x {self.ram:.1f} GB = {budget:.1f} GB | "
                           f"ctx={p['ctx']} slots={p['slots']} runtime={p['runtime']} GB quant={quant} | "
                           f"{sum(1 for r in rows if r['fits'])} of {len(rows)} fit")

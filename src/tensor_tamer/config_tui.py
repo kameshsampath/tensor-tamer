@@ -1,0 +1,130 @@
+# Copyright 2026 Kamesh Sampath (@kameshsampath) <kamesh.sampath@hotmail.com>
+# Licensed under the Apache License, Version 2.0 (see LICENSE).
+"""Interactive model-config UI: search HF, browse a paginated list, inspect config.json.
+
+Requires the 'tui' dependency group (textual). The CLI output is unchanged;
+this app shows the same extracted specs as model-config.
+"""
+from __future__ import annotations
+
+import json
+
+from textual import work
+from textual.app import App, ComposeResult
+from textual.containers import Horizontal, Vertical
+from textual.widgets import Button, DataTable, Header, Footer, Input, Label, LoadingIndicator, Static
+from rich.text import Text
+
+from .hf import extract_sizing_specs, fetch_hf_config, hf_models
+
+PAGE = 25
+FETCH_LIMIT = 200
+
+
+class ModelConfigApp(App):
+    """Search Hugging Face, pick a model, see its sizing specs."""
+
+    CSS = """
+    #controls { height: auto; padding: 0 1; }
+    .row { height: auto; }
+    Label { width: auto; padding: 0 1; }
+    Input { width: 30; }
+    DataTable { height: 1fr; }
+    #details { height: auto; max-height: 40%; padding: 0 1; overflow-y: auto; }
+    #loading { height: 1; display: none; }
+    """
+
+    def __init__(self, *, search: str = "", token: str | None = None, raw: bool = False):
+        super().__init__()
+        self.search = search
+        self.token = token
+        self.raw = raw
+        self.models: list[dict] = []
+        self.page = 0
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        with Vertical(id="controls"):
+            with Horizontal(classes="row"):
+                yield Input(value=self.search, placeholder="search models, e.g. 'qwen coder'", id="search")
+                yield Button("Search", id="search-btn")
+                yield Button("Prev", id="prev")
+                yield Button("Next", id="next")
+                yield Label("", id="page-label")
+            yield LoadingIndicator(id="loading")
+        yield DataTable(id="table")
+        yield Static("Select a model to see its config.json sizing specs.", id="details")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        table = self.query_one("#table", DataTable)
+        table.add_columns("model", "downloads")
+        table.cursor_type = "row"
+        self.search_models()
+
+    @work(exclusive=True, thread=True)
+    def search_models(self) -> None:
+        self.app.call_from_thread(self._set_loading, True)
+        try:
+            self.models = hf_models("", self.search, FETCH_LIMIT)
+        except Exception as exc:
+            self.models = []
+            self.app.call_from_thread(self._show_error, str(exc))
+        finally:
+            self.app.call_from_thread(self._finish_load)
+
+    @work(exclusive=True, thread=True)
+    def load_config(self, repo: str) -> None:
+        self.app.call_from_thread(self._set_loading, True)
+        try:
+            cfg = fetch_hf_config(repo, token=self.token)
+            output = cfg if self.raw else extract_sizing_specs(cfg)
+            self.app.call_from_thread(self._show_specs, repo, json.dumps(output, indent=2))
+        except RuntimeError as exc:
+            self.app.call_from_thread(self._show_error, f"{repo}: {exc}")
+        finally:
+            self.app.call_from_thread(self._set_loading, False)
+
+    def _set_loading(self, on: bool) -> None:
+        self.query_one("#loading", LoadingIndicator).display = on
+
+    def _finish_load(self) -> None:
+        self._set_loading(False)
+        self.page = 0
+        self.refresh_table()
+
+    def _show_specs(self, repo: str, text: str) -> None:
+        self.query_one("#details", Static).update(Text(f"{repo}\n{text}", style="cyan"))
+
+    def _show_error(self, msg: str) -> None:
+        self.query_one("#details", Static).update(Text(f"Error: {msg}", style="bold red"))
+
+    def refresh_table(self) -> None:
+        table = self.query_one("#table", DataTable)
+        table.clear()
+        start = self.page * PAGE
+        for m in self.models[start:start + PAGE]:
+            table.add_row(m.get("id", "?"), str(m.get("downloads", "?")), key=m.get("id"))
+        pages = max(1, (len(self.models) + PAGE - 1) // PAGE)
+        self.query_one("#page-label", Label).update(f"page {self.page + 1}/{pages} ({len(self.models)} models)")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "search-btn":
+            self.search = self.query_one("#search", Input).value
+            self.search_models()
+        elif event.button.id == "prev":
+            self.page = max(0, self.page - 1)
+            self.refresh_table()
+        elif event.button.id == "next":
+            pages = max(1, (len(self.models) + PAGE - 1) // PAGE)
+            self.page = min(pages - 1, self.page + 1)
+            self.refresh_table()
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        repo = str(event.row_key.value) if event.row_key else ""
+        if repo:
+            self.load_config(repo)
+
+
+def run_config_tui(**kwargs) -> None:
+    ModelConfigApp(**kwargs).run()
