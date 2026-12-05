@@ -1,6 +1,6 @@
-# tensor-tamer
+# Tensor Tamer
 
-Tame oversized LLMs to fit your hardware. Memory-sizing math (weights, KV cache, budget rule) plus zero-heavy-dep CLIs that answer "which models fit my machine, and why" — with every number auditable.
+Tame oversized LLMs to fit your hardware. (Package name: `tensor-tamer`.) Memory-sizing math (weights, KV cache, budget rule) plus zero-heavy-dep CLIs that answer "which models fit my machine, and why" — with every number auditable.
 
 ## Tools
 

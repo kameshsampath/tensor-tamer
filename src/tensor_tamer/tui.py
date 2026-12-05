@@ -15,8 +15,9 @@ from textual import work
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
-from textual.widgets import Button, DataTable, Footer, Header, Input, Label, LoadingIndicator, Select, Static, Switch
+from textual.widgets import Button, DataTable, Footer, Header, Input, Label, LoadingIndicator, Select, Switch
 
+from .detail import ModelDetailScreen, compute_detail
 from .fit_models import M_QUANT, collect_specs, size_model
 
 SCREEN_CSS = """
@@ -25,7 +26,6 @@ SCREEN_CSS = """
 Label { width: auto; padding: 0 1; }
 Input { width: 10; }
 DataTable { height: 1fr; }
-#details { height: auto; padding: 0 1; color: $text-muted; }
 #status { height: auto; padding: 0 1; color: $accent; }
 #loading { height: 1; display: none; }
 """
@@ -83,7 +83,6 @@ class FitModelsScreen(Screen):
                 yield Switch(value=i["kv8"], id="kv8")
         yield LoadingIndicator(id="loading")
         yield DataTable(id="table")
-        yield Static("", id="details")
         yield Label("", id="status")
         yield Footer()
 
@@ -98,18 +97,23 @@ class FitModelsScreen(Screen):
             self.app.pop_screen()
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
-        p = self._params()
         repo = str(event.row_key.value) if event.row_key else ""
-        if not repo or repo not in {s["repo"] for s in self.specs}:
+        spec = next((s for s in self.specs if s["repo"] == repo), None)
+        if not spec:
             return
-        if self.library == "mlx":
-            hint = f"serve: mlx_lm / LM Studio with {repo}  |  quick test: mlx_lm.generate --model {repo}"
-        else:
-            hint = (
-                f"serve: lms load {repo} --context-length {p['ctx']}   "
-                f"(ollama: Modelfile 'PARAMETER num_ctx {p['ctx']}')"
-            )
-        self.query_one("#details", Static).update(hint)
+        p = self._params()
+        detail = compute_detail(
+            spec,
+            ram=self.ram,
+            budget_pct=p["budget_pct"],
+            ctx=p["ctx"],
+            slots=p["slots"],
+            runtime=p["runtime"],
+            kv8=p["kv8"],
+            quant=self.query_one("#quant", Select).value,
+            library=self.library,
+        )
+        self.app.push_screen(ModelDetailScreen(detail))
 
     @work(exclusive=True, thread=True)
     def load_models(self) -> None:
@@ -189,6 +193,8 @@ class FitModelsScreen(Screen):
 
 class FitModelsApp(App):
     """Standalone wrapper so `fit-models --tui` keeps working."""
+
+    TITLE = "Tensor Tamer"
 
     def __init__(self, **kwargs):
         super().__init__()

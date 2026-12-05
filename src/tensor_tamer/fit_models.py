@@ -76,6 +76,7 @@ def fetch_model_specs(repo: str, *, library: str, quant: str) -> dict | None:
     text = cfg.get("text_config", cfg)  # VLMs nest the LLM config
     L = text.get("num_hidden_layers")
     n_kv = text.get("num_key_value_heads")
+    attn_heads = text.get("num_attention_heads")
     d_head = text.get("head_dim")
     if d_head is None:
         hidden = text.get("hidden_size")
@@ -92,6 +93,7 @@ def fetch_model_specs(repo: str, *, library: str, quant: str) -> dict | None:
         except json.JSONDecodeError:
             P = None
     W = None
+    W_source = "formula"
     try:
         files = get_json(f"{HF}/api/models/{repo}/tree/main?recursive=false")
         if library == "mlx":
@@ -105,13 +107,23 @@ def fetch_model_specs(repo: str, *, library: str, quant: str) -> dict | None:
             qfiles = [f for f in files if f["path"].endswith(".gguf") and quant in f["path"].upper()]
         if qfiles:
             W = sum(f.get("size", 0) for f in qfiles) / 1e9
+            W_source = "file"
     except Exception:
         pass
     if W is None:
         if not P:
             return None
         W = P / 1e9 * BITS[quant] / 8 * M_QUANT[quant]
-    return {"repo": repo, "W": W, "L": L, "n_kv": n_kv, "d_head": d_head}
+    return {
+        "repo": repo,
+        "W": W,
+        "W_source": W_source,
+        "P": P,
+        "L": L,
+        "n_kv": n_kv,
+        "attn_heads": attn_heads,
+        "d_head": d_head,
+    }
 
 
 def size_model(spec: dict, *, ctx: int, slots: int, kv8: bool, runtime: float, budget: float) -> dict:

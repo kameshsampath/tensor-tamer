@@ -16,7 +16,7 @@ def _launch_menu() -> None:
     run_menu()
 
 
-@click.group(invoke_without_command=True, help="tensor-tamer: tame oversized LLMs to fit your hardware.")
+@click.group(invoke_without_command=True, help="Tensor Tamer: tame oversized LLMs to fit your hardware.")
 @click.option("--tui", "launch_tui", is_flag=True, help="Launch the interactive menu (same as the 'tui' command).")
 @click.pass_context
 def main(ctx: click.Context, launch_tui: bool) -> None:

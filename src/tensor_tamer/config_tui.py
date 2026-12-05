@@ -8,8 +8,6 @@ this screen shows the same extracted specs as `model-config`.
 
 from __future__ import annotations
 
-import json
-
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
@@ -17,7 +15,9 @@ from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, LoadingIndicator, Static
 
-from .hf import extract_sizing_specs, fetch_hf_config, hf_models
+from .detail import ModelDetailScreen, compute_detail
+from .fit_models import DEFAULT_LIBRARY, detect_memory_gb, fetch_model_specs
+from .hf import hf_models
 
 PAGE = 25
 FETCH_LIMIT = 200
@@ -28,7 +28,6 @@ SCREEN_CSS = """
 Label { width: auto; padding: 0 1; }
 Input { width: 30; }
 DataTable { height: 1fr; }
-#details { height: auto; max-height: 40%; padding: 0 1; overflow-y: auto; }
 #loading { height: 1; display: none; }
 """
 
@@ -59,7 +58,7 @@ class ModelConfigScreen(Screen):
                 yield Label("", id="page-label")
             yield LoadingIndicator(id="loading")
         yield DataTable(id="table")
-        yield Static("Select a model to see its config.json sizing specs.", id="details")
+        yield Static("Press Enter on a model for the full sizing detail (same view as fit-models).", id="details")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -84,12 +83,25 @@ class ModelConfigScreen(Screen):
             self.app.call_from_thread(self._finish_load)
 
     @work(exclusive=True, thread=True)
-    def load_config(self, repo: str) -> None:
+    def open_detail(self, repo: str) -> None:
         self.app.call_from_thread(self._set_loading, True)
         try:
-            cfg = fetch_hf_config(repo, token=self.token)
-            output = cfg if self.raw else extract_sizing_specs(cfg)
-            self.app.call_from_thread(self._show_specs, repo, json.dumps(output, indent=2))
+            spec = fetch_model_specs(repo, library=DEFAULT_LIBRARY, quant="Q4_K_M")
+            ram, _source = detect_memory_gb()
+            if not spec:
+                raise RuntimeError("no readable config.json / weight files for sizing")
+            detail = compute_detail(
+                spec,
+                ram=ram,
+                budget_pct=0.85,
+                ctx=8192,
+                slots=1,
+                runtime=1.0,
+                kv8=False,
+                quant="Q4_K_M",
+                library=DEFAULT_LIBRARY,
+            )
+            self.app.call_from_thread(self.app.push_screen, ModelDetailScreen(detail))
         except RuntimeError as exc:
             self.app.call_from_thread(self._show_error, f"{repo}: {exc}")
         finally:
@@ -102,9 +114,6 @@ class ModelConfigScreen(Screen):
         self._set_loading(False)
         self.page = 0
         self.refresh_table()
-
-    def _show_specs(self, repo: str, text: str) -> None:
-        self.query_one("#details", Static).update(Text(f"{repo}\n{text}", style="cyan"))
 
     def _show_error(self, msg: str) -> None:
         self.query_one("#details", Static).update(Text(f"Error: {msg}", style="bold red"))
@@ -135,11 +144,13 @@ class ModelConfigScreen(Screen):
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         repo = str(event.row_key.value) if event.row_key else ""
         if repo:
-            self.load_config(repo)
+            self.open_detail(repo)
 
 
 class ModelConfigApp(App):
     """Standalone wrapper so `model-config --tui` keeps working."""
+
+    TITLE = "Tensor Tamer"
 
     def __init__(self, **kwargs):
         super().__init__()

@@ -15,3 +15,5 @@ wheels/
 notebooks/
 .ipynb_checkpoints/
 .DS_Store
+
+work/

@@ -19,6 +19,8 @@ from .tui import FitModelsScreen
 class MenuApp(App):
     """Pick a tool; each opens as a screen with a Back button to the menu."""
 
+    TITLE = "Tensor Tamer"
+
     CSS = """
     #menu { height: auto; padding: 1 2; }
     #menu Button { width: 60; margin: 1 0; }
@@ -34,7 +36,7 @@ class MenuApp(App):
     def compose(self) -> ComposeResult:
         yield Header()
         with Vertical(id="menu"):
-            yield Label("tensor-tamer")
+            yield Label("Tensor Tamer")
             yield Label(f"Detected memory pool: {self.ram:.1f} GB ({self.source})")
             yield Button("Fit models — which HF models fit this memory", id="fit")
             yield Button("Inspect model config — search HF, view config.json specs", id="config")
