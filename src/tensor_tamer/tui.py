@@ -1,0 +1,130 @@
+# Copyright 2026 Kamesh Sampath (@kameshsampath) <kamesh.sampath@hotmail.com>
+# Licensed under the Apache License, Version 2.0 (see LICENSE).
+"""Interactive TUI for fit-models. Requires the 'tui' dependency group (textual).
+
+Numeric knobs are validated Inputs (textual has no slider widget); every change
+re-ranks the table locally from cached model specs — no network re-fetch.
+"""
+from __future__ import annotations
+
+from textual import work
+from textual.app import App, ComposeResult
+from textual.containers import Horizontal, Vertical
+from textual.widgets import Button, DataTable, Header, Footer, Input, Label, Select, Switch
+from rich.text import Text
+
+from .fit_models import M_QUANT, collect_specs, size_model
+
+
+class FitModelsApp(App):
+    """Budget knobs drive the verdicts; the model table re-ranks live."""
+
+    CSS = """
+    #controls { height: auto; padding: 0 1; }
+    .row { height: auto; }
+    Label { width: auto; padding: 0 1; }
+    Input { width: 10; }
+    DataTable { height: 1fr; }
+    """
+
+    def __init__(self, *, ram: float, budget_pct: float, ctx: int, slots: int, runtime: float,
+                 kv8: bool, library: str, quant: str, search: str, limit: int):
+        super().__init__()
+        self.ram = ram
+        self.library = library
+        self.search = search
+        self.limit = limit
+        self.specs: list[dict] = []
+        self._initial = dict(budget_pct=budget_pct, ctx=ctx, slots=slots, runtime=runtime, kv8=kv8, quant=quant)
+
+    def compose(self) -> ComposeResult:
+        yield Header()
+        i = self._initial
+        with Vertical(id="controls"):
+            yield Label(f"Memory pool: {self.ram:.1f} GB (auto-detected or --ram)")
+            with Horizontal(classes="row"):
+                yield Input(value=self.search, placeholder="search, e.g. 'qwen coder'", id="search")
+                yield Button("Search", id="search-btn")
+                yield Select([("gguf", "gguf"), ("mlx", "mlx")], value=self.library, id="library")
+                yield Select([(q, q) for q in M_QUANT], value=i["quant"], id="quant")
+            with Horizontal(classes="row"):
+                yield Label("budget %")
+                yield Input(value=str(round(i["budget_pct"] * 100)), type="number", id="budget")
+                yield Label("ctx")
+                yield Input(value=str(i["ctx"]), type="integer", id="ctx")
+                yield Label("slots")
+                yield Input(value=str(i["slots"]), type="integer", id="slots")
+                yield Label("runtime GB")
+                yield Input(value=str(i["runtime"]), type="number", id="runtime")
+                yield Label("kv8")
+                yield Switch(value=i["kv8"], id="kv8")
+        yield DataTable(id="table")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        table = self.query_one("#table", DataTable)
+        table.add_columns("model", "W_GB", "KV_GB", "total", "verdict")
+        self.load_models()
+
+    @work(exclusive=True, thread=True)
+    def load_models(self) -> None:
+        quant = self.query_one("#quant", Select).value
+        self.specs = collect_specs(self.library, self.search, self.limit, quant)
+        self.app.call_from_thread(self.refresh_table)
+
+    def _num(self, wid: str, cast, fallback, lo=None, hi=None):
+        try:
+            v = cast(self.query_one(f"#{wid}", Input).value)
+        except (ValueError, TypeError):
+            return fallback
+        if lo is not None:
+            v = max(lo, v)
+        if hi is not None:
+            v = min(hi, v)
+        return v
+
+    def _params(self) -> dict:
+        i = self._initial
+        return dict(
+            budget_pct=self._num("budget", float, round(i["budget_pct"] * 100), lo=1, hi=100) / 100,
+            ctx=self._num("ctx", int, i["ctx"], lo=512),
+            slots=self._num("slots", int, i["slots"], lo=1),
+            runtime=self._num("runtime", float, i["runtime"], lo=0),
+            kv8=self.query_one("#kv8", Switch).value,
+        )
+
+    def refresh_table(self) -> None:
+        p = self._params()
+        quant = self.query_one("#quant", Select).value
+        budget = p["budget_pct"] * self.ram
+        rows = [size_model(s, ctx=p["ctx"], slots=p["slots"], kv8=p["kv8"],
+                           runtime=p["runtime"], budget=budget) for s in self.specs]
+        rows.sort(key=lambda r: (not r["fits"], r["total"]))
+        table = self.query_one("#table", DataTable)
+        table.clear()
+        for r in rows[:50]:
+            verdict = Text("FITS", style="bold green") if r["fits"] else Text("over", style="red")
+            table.add_row(r["repo"], f"{r['W']:.1f}", f"{r['KV']:.2f}", f"{r['total']:.1f}", verdict)
+        self.sub_title = (f"budget {p['budget_pct']:.0%} x {self.ram:.1f} GB = {budget:.1f} GB | "
+                          f"ctx={p['ctx']} slots={p['slots']} runtime={p['runtime']} GB quant={quant} | "
+                          f"{sum(1 for r in rows if r['fits'])} of {len(rows)} fit")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "search-btn":
+            self.search = self.query_one("#search", Input).value
+            self.load_models()
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        self.refresh_table()
+
+    def on_switch_changed(self, event: Switch.Changed) -> None:
+        self.refresh_table()
+
+    def on_select_changed(self, event: Select.Changed) -> None:
+        if event.select.id == "library":
+            self.library = event.value
+        self.load_models()  # library/quant change what gets fetched and W
+
+
+def run_tui(**kwargs) -> None:
+    FitModelsApp(**kwargs).run()

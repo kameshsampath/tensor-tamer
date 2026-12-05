@@ -1,0 +1,42 @@
+[project]
+name = "tensor-tamer"
+version = "0.1.0"
+description = "Memory sizing and model-fitting tools for self-hosted LLMs: which models fit your hardware, with auditable math."
+readme = "README.md"
+authors = [
+    { name = "Kamesh Sampath", email = "kamesh.sampath@hotmail.com" }
+]
+requires-python = ">=3.15"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "click>=8.5.1",
+]
+
+[project.scripts]
+tensor-tamer = "tensor_tamer:main"
+fit-models = "tensor_tamer.fit_models:main"
+model-config = "tensor_tamer.model_config:main"
+
+[build-system]
+requires = ["uv_build>=0.13.10,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "ipykernel>=7.4.0",
+    "jupytext>=1.19.7",
+]
+# Heavy ML stack, only for the local notebooks (ignored by git):
+#   uv sync --group notebooks
+notebooks = [
+    "numpy>=2.5.5",
+    "torch>=2.15.0",
+    "torchaudio>=2.11.1",
+    "torchvision>=0.29.2",
+]
+# Interactive TUI for fit-models:
+#   uv run --group tui fit-models --tui     (or: uvx --with textual --from git+... fit-models --tui)
+tui = [
+    "textual>=6.0",
+]
