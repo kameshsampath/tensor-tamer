@@ -10,24 +10,33 @@ import os
 import click
 
 from .fit_models import GUIDE
-from .hf import extract_sizing_specs, fetch_hf_config
+from .hf import configure_cache, extract_sizing_specs, fetch_hf_config
 
 
 @click.command(
     help="Inspect a Hugging Face model's config.json for LLM/VLM sizing.", epilog=f"Guide section 4.1: {GUIDE}"
 )
 @click.argument("model", required=False, metavar="MODEL")
-@click.option("--ref", default="main", show_default=True, help="Branch, tag, or commit SHA.")
-@click.option("--token", default=None, help="HF token for gated/private models (or set HF_TOKEN).")
-@click.option("--raw", is_flag=True, default=False, help="Print full raw config.json instead of extracted specs.")
+@click.option("--ref", default="main", show_default=True, help="Branch, tag, or commit SHA")
+@click.option("--token", default=None, help="HF token for gated or private models (or set HF_TOKEN)")
+@click.option("--raw", is_flag=True, default=False, help="Print the raw config.json instead of the extracted specs")
+@click.option(
+    "--no-cache",
+    is_flag=True,
+    default=False,
+    help="Ignore cached Hugging Face responses (1h TTL by default; override with TENSOR_TAMER_CACHE_TTL)",
+)
 @click.option(
     "--tui",
     is_flag=True,
     default=False,
-    help="Interactive search UI (needs the 'tui' dependency group). MODEL becomes the initial search.",
+    help="Interactive search UI (needs the 'tui' dependency group); MODEL is the initial search",
 )
-def main(model: str | None, ref: str, token: str | None, raw: bool, tui: bool):
+def main(model: str | None, ref: str, token: str | None, raw: bool, no_cache: bool, tui: bool):
+    if no_cache:
+        configure_cache(0)
     token = token or os.environ.get("HF_TOKEN")
+
     if tui:
         try:
             from .config_tui import run_config_tui

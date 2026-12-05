@@ -17,7 +17,7 @@ def _launch_menu() -> None:
 
 
 @click.group(invoke_without_command=True, help="Tensor Tamer: tame oversized LLMs to fit your hardware.")
-@click.option("--tui", "launch_tui", is_flag=True, help="Launch the interactive menu (same as the 'tui' command).")
+@click.option("--tui", "launch_tui", is_flag=True, help="Launch the interactive menu (same as the 'tui' command)")
 @click.pass_context
 def main(ctx: click.Context, launch_tui: bool) -> None:
     """Entry point group; see fit-models / model-config for the tools."""
@@ -25,7 +25,7 @@ def main(ctx: click.Context, launch_tui: bool) -> None:
         _launch_menu()
 
 
-@main.command(help="Launch the interactive menu (fit-models + model-config). Needs the 'tui' group.")
+@main.command(help="Launch the interactive menu (fit-models and model-config); needs the 'tui' group")
 def tui() -> None:
     _launch_menu()
 

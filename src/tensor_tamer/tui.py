@@ -13,12 +13,15 @@ from __future__ import annotations
 from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.screen import Screen
 from textual.widgets import Button, DataTable, Footer, Header, Input, Label, LoadingIndicator, Select, Switch
 
 from .detail import ModelDetailScreen, compute_detail
 from .fit_models import M_QUANT, collect_specs, size_model
+from .guide import GuideScreen
+from .serve import serve_hint
 
 SCREEN_CSS = """
 #controls { height: auto; padding: 0 1; }
@@ -27,6 +30,7 @@ Label { width: auto; padding: 0 1; }
 Input { width: 10; }
 DataTable { height: 1fr; }
 #status { height: auto; padding: 0 1; color: $accent; }
+#serve { height: auto; padding: 0 1; color: $text-muted; }
 #loading { height: 1; display: none; }
 """
 
@@ -35,7 +39,11 @@ class FitModelsScreen(Screen):
     """Budget knobs drive the verdicts; the model table re-ranks live."""
 
     CSS = SCREEN_CSS
-    BINDINGS = [("escape", "back", "Back")]
+    BINDINGS = [
+        ("escape", "back", "Back"),
+        Binding("f1", "show_guide", "Guide", priority=True),
+        Binding("question_mark", "show_guide", "Guide", show=False, priority=True),
+    ]
 
     def __init__(
         self,
@@ -63,38 +71,47 @@ class FitModelsScreen(Screen):
         yield Header()
         i = self._initial
         with Vertical(id="controls"):
-            yield Label(f"Memory pool: {self.ram:.1f} GB (auto-detected or --ram)")
+            yield Label(f"Memory pool {self.ram:.1f} GB (detected; override with --ram)")
             with Horizontal(classes="row"):
-                yield Input(value=self.search, placeholder="search, e.g. 'qwen coder'", id="search")
+                yield Input(value=self.search, placeholder="Search, e.g. 'qwen coder'", id="search")
                 yield Button("Search", id="search-btn")
                 yield Button("Back", id="back-btn")
                 yield Select([("gguf", "gguf"), ("mlx", "mlx")], value=self.library, id="library")
                 yield Select([(q, q) for q in M_QUANT], value=i["quant"], id="quant")
             with Horizontal(classes="row"):
-                yield Label("budget %")
+                yield Label("Budget %")
                 yield Input(value=str(round(i["budget_pct"] * 100)), type="number", id="budget")
-                yield Label("ctx")
+                yield Label("Context")
                 yield Input(value=str(i["ctx"]), type="integer", id="ctx")
-                yield Label("slots")
+                yield Label("Slots")
                 yield Input(value=str(i["slots"]), type="integer", id="slots")
-                yield Label("runtime GB")
+                yield Label("Runtime GB")
                 yield Input(value=str(i["runtime"]), type="number", id="runtime")
-                yield Label("kv8")
+                yield Label("FP8 KV")
                 yield Switch(value=i["kv8"], id="kv8")
         yield LoadingIndicator(id="loading")
         yield DataTable(id="table")
+        yield Label("", id="serve")
         yield Label("", id="status")
         yield Footer()
 
     def on_mount(self) -> None:
         table = self.query_one("#table", DataTable)
-        table.add_columns("model", "W_GB", "KV_GB", "RAM_GB", "verdict")
+        table.add_columns("Model", "W_GB", "KV_GB", "RAM_GB", "Verdict")
         table.cursor_type = "row"
         self.load_models()
 
     def action_back(self) -> None:
         if len(self.app.screen_stack) > 1:
             self.app.pop_screen()
+
+    def action_show_guide(self) -> None:
+        self.app.push_screen(GuideScreen())
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        repo = str(event.row_key.value) if event.row_key else ""
+        if repo:
+            self.query_one("#serve", Label).update(serve_hint(repo, self._params()["ctx"], self.library))
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         repo = str(event.row_key.value) if event.row_key else ""
@@ -164,11 +181,11 @@ class FitModelsScreen(Screen):
         table = self.query_one("#table", DataTable)
         table.clear()
         for r in rows[:50]:
-            verdict = Text("FITS", style="bold green") if r["fits"] else Text("over", style="red")
+            verdict = Text("FITS", style="bold green") if r["fits"] else Text("OVER", style="red")
             table.add_row(r["repo"], f"{r['W']:.1f}", f"{r['KV']:.2f}", f"{r['needed']:.1f}", verdict, key=r["repo"])
         self.query_one("#status", Label).update(
-            f"budget {p['budget_pct']:.0%} x {self.ram:.1f} GB = {budget:.1f} GB | "
-            f"ctx={p['ctx']} slots={p['slots']} runtime={p['runtime']} GB quant={quant} | "
+            f"Budget {p['budget_pct']:.0%} of {self.ram:.1f} GB = {budget:.1f} GB · "
+            f"context {p['ctx']} · slots {p['slots']} · runtime {p['runtime']} GB · {quant} · "
             f"{sum(1 for r in rows if r['fits'])} of {len(rows)} fit"
         )
 

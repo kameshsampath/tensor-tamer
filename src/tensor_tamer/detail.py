@@ -12,11 +12,14 @@ from __future__ import annotations
 
 from rich.text import Text
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Vertical
 from textual.screen import Screen
 from textual.widgets import Button, DataTable, Footer, Header, Label, Static
 
 from .fit_models import BITS, M_QUANT, size_model
+from .guide import GuideScreen
+from .serve import serve_commands
 
 SCREEN_CSS = """
 #wrap { height: auto; padding: 1 2; }
@@ -80,7 +83,11 @@ class ModelDetailScreen(Screen):
     """One model, all the math, one verdict."""
 
     CSS = SCREEN_CSS
-    BINDINGS = [("escape", "back", "Back")]
+    BINDINGS = [
+        ("escape", "back", "Back"),
+        Binding("f1", "show_guide", "Guide", priority=True),
+        Binding("question_mark", "show_guide", "Guide", show=False, priority=True),
+    ]
 
     def __init__(self, detail: dict):
         super().__init__()
@@ -93,8 +100,8 @@ class ModelDetailScreen(Screen):
             verdict = Text("FITS", style="bold green") if d["fits"] else Text("OVER BUDGET", style="bold red")
             yield Label(verdict, id="verdict")
             yield Label(
-                f"{d['repo']}  —  RAM_needed {d['RAM_needed']:.2f} GB vs budget {d['budget']:.1f} GB "
-                f"({d['budget_pct']:.0%} x {d['ram']:.1f} GB pool)"
+                f"{d['repo']} — needs {d['RAM_needed']:.2f} GB, budget {d['budget']:.1f} GB "
+                f"({d['budget_pct']:.0%} of the {d['ram']:.1f} GB pool)"
             )
             yield DataTable(id="params")
             yield Button("Back", id="back-btn")
@@ -104,40 +111,38 @@ class ModelDetailScreen(Screen):
     def on_mount(self) -> None:
         d = self.detail
         table = self.query_one("#params", DataTable)
-        table.add_columns("parameter", "value", "meaning")
+        table.add_columns("Parameter", "Value", "Meaning")
         table.cursor_type = "none"
+        weight_source = "exact file size" if d["W_source"] == "file" else "estimated from parameter count"
         rows = [
+            ("Weights (W_GB)", f"{d['W_GB']:.2f} GB", f"model file in memory — {weight_source}"),
+            ("Parameters (P)", f"{d['P_B']:.1f}B", "parameter count, from the safetensors index"),
+            ("Bits per weight (b)", str(d["bits"]), f"{d['quant']} quantization"),
+            ("Quant multiplier (m)", f"{d['m_quant']:.3f}", "real bits per weight over the nominal count"),
+            ("KV cache (KV_GB)", f"{d['KV_GB']:.2f} GB", "keys and values for full context on every slot (guide 4)"),
+            ("Total needed", f"{d['RAM_needed']:.2f} GB", "weights + KV cache + runtime (guide 2)"),
             (
-                "W_GB (weights)",
-                f"{d['W_GB']:.2f}",
-                f"{'exact file size' if d['W_source'] == 'file' else 'P x b/8 x m_quant'}",
+                "Longest context (C_max)",
+                f"{d['C_max']:,.0f} tokens" if d["C_max"] else "n/a",
+                "context this budget allows (guide 4.2)",
             ),
-            ("P (params)", f"{d['P_B']:.1f}B", "from safetensors index"),
-            ("b (bits/weight)", str(d["bits"]), f"quant {d['quant']}"),
-            ("m_quant", f"{d['m_quant']:.3f}", "real vs nominal bits per weight"),
-            ("KV_GB", f"{d['KV_GB']:.2f}", "2 x L x n_kv x d_head x C x B_kv x S / 1e9"),
-            ("RAM_needed", f"{d['RAM_needed']:.2f} GB", "W + KV + R"),
-            ("C_max", f"{d['C_max']:,.0f} tok" if d["C_max"] else "n/a", "max context at this budget (guide 4.2)"),
-            ("L layers", str(d["L"]), "num_hidden_layers"),
-            ("n_kv", str(d["n_kv"]), "num_key_value_heads (GQA)"),
-            ("attn heads", str(d["attn_heads"]), "num_attention_heads"),
-            ("d_head", str(d["d_head"]), "head_dim"),
-            ("B_kv", str(d["B_kv"]), "2 = FP16, 1 = FP8 KV cache"),
-            ("C ctx", str(d["C"]), "context per slot"),
-            ("S slots", str(d["S"]), "concurrent sessions"),
-            ("R runtime", f"{d['R']:.1f} GB", "engine overhead"),
-            ("budget", f"{d['budget']:.1f} GB", f"{d['budget_pct']:.0%} x {d['ram']:.1f} GB pool"),
+            ("Layers (L)", str(d["L"]), "hidden layers, from the model config"),
+            ("KV heads (n_kv)", str(d["n_kv"]), "grouped-query attention keeps this below the head count"),
+            ("Attention heads", str(d["attn_heads"]), "attention heads, from the model config"),
+            ("Head size (d_head)", str(d["d_head"]), "values per head"),
+            ("KV precision (B_kv)", str(d["B_kv"]), "bytes per KV value: 2 for FP16, 1 for FP8"),
+            ("Context per slot (C)", str(d["C"]), "tokens each session can use"),
+            ("Slots (S)", str(d["S"]), "concurrent sessions"),
+            ("Runtime (R)", f"{d['R']:.1f} GB", "engine scratch memory (guide 5)"),
+            ("Budget", f"{d['budget']:.1f} GB", f"{d['budget_pct']:.0%} of the {d['ram']:.1f} GB pool (guide 3)"),
         ]
         for r in rows:
             table.add_row(*r)
-        if d["library"] == "mlx":
-            hint = f"serve: mlx_lm / LM Studio with {d['repo']}  |  quick test: mlx_lm.generate --model {d['repo']}"
-        else:
-            hint = (
-                f"serve: lms load {d['repo']} --context-length {d['C']}   "
-                f"(ollama: Modelfile 'PARAMETER num_ctx {d['C']}')"
-            )
-        self.query_one("#hint", Static).update(hint)
+        serve = "\n".join(serve_commands(d["repo"], d["C"], d["library"]))
+        self.query_one("#hint", Static).update(f"{serve}\nF1 opens the sizing guide")
+
+    def action_show_guide(self) -> None:
+        self.app.push_screen(GuideScreen())
 
     def action_back(self) -> None:
         if len(self.app.screen_stack) > 1:

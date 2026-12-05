@@ -20,7 +20,7 @@ import subprocess
 
 import click
 
-from .hf import get_json, hf_models, hf_raw
+from .hf import configure_cache, get_json, hf_models, hf_raw
 
 HF = "https://huggingface.co"
 M_QUANT = {"Q8_0": 1.06, "Q6_K": 1.28, "Q5_K_M": 1.35, "Q4_K_M": 1.23, "Q3_K_M": 1.5, "Q2_K": 1.7}
@@ -37,7 +37,7 @@ def detect_memory_gb() -> tuple[float, str]:
     if system == "Darwin":
         try:
             out = subprocess.check_output(["sysctl", "-n", "hw.memsize"], text=True).strip()
-            return int(out) / 1e9, "macOS unified memory (sysctl hw.memsize)"
+            return int(out) / 1e9, "macOS unified memory via sysctl"
         except Exception:
             pass
     if system == "Linux":
@@ -48,19 +48,18 @@ def detect_memory_gb() -> tuple[float, str]:
                 stderr=subprocess.DEVNULL,
             )
             mib = max(float(line) for line in out.splitlines() if line.strip())
-            return mib * 1048576 / 1e9, "NVIDIA VRAM (nvidia-smi)"
+            return mib * 1048576 / 1e9, "NVIDIA VRAM via nvidia-smi"
         except Exception:
             pass
         try:
             with open("/proc/meminfo") as f:
                 for line in f:
                     if line.startswith("MemTotal:"):
-                        return float(line.split()[1]) * 1024 / 1e9, "system RAM (/proc/meminfo)"
+                        return float(line.split()[1]) * 1024 / 1e9, "system RAM from /proc/meminfo"
         except Exception:
             pass
     raise RuntimeError(
-        "could not detect the memory pool on this system; pass --ram explicitly "
-        "(VRAM in GB on a GPU PC, unified memory in GB on a Mac)"
+        "could not detect the memory pool; pass --ram: VRAM in GB on a GPU PC, unified memory in GB on a Mac"
     )
 
 
@@ -149,40 +148,52 @@ def collect_specs(library: str, search: str, limit: int, quant: str) -> list[dic
 
 @click.command(
     help="List Hugging Face models that fit a memory budget.",
-    epilog=f"Full math and worked examples: {GUIDE} (sections 2-4).",
+    epilog=f"Full math and worked examples: {GUIDE} (sections 2-4)",
 )
 @click.option(
     "--ram",
     type=float,
     default=None,
     help="Memory pool in GB: VRAM on a discrete-GPU PC, unified memory on a Mac (not total "
-    "system RAM). Auto-detected when omitted.",
+    "system RAM); detected when omitted",
 )
 @click.option(
     "--budget-pct",
     type=click.FloatRange(0.01, 1.0),
     default=0.85,
     show_default=True,
-    help="Fraction of the memory pool to budget (the guide's planning default is 0.85).",
+    help="Fraction of the memory pool to budget; the guide's default is 0.85",
 )
-@click.option("--ctx", type=int, default=8192, show_default=True, help="Context per slot.")
-@click.option("--slots", type=int, default=1, show_default=True, help="Concurrent slots.")
-@click.option("--runtime", type=float, default=1.0, show_default=True, help="Engine overhead in GB.")
-@click.option("--kv8", is_flag=True, default=False, help="Use FP8 KV cache (halves KV memory).")
+@click.option("--ctx", type=int, default=8192, show_default=True, help="Context per slot, in tokens")
+@click.option("--slots", type=int, default=1, show_default=True, help="Slots serving at once")
+@click.option("--runtime", type=float, default=1.0, show_default=True, help="Engine overhead, in GB")
+@click.option("--kv8", is_flag=True, default=False, help="Use an FP8 KV cache (halves KV memory)")
 @click.option(
     "--library",
     type=click.Choice(["gguf", "mlx"]),
     default=DEFAULT_LIBRARY,
     show_default=True,
-    help="Model file format. Defaults to mlx on macOS, gguf elsewhere.",
+    help="Model file format; mlx on macOS, gguf elsewhere",
 )
 @click.option(
-    "--quant", type=click.Choice(list(M_QUANT)), default="Q4_K_M", show_default=True, help="GGUF quant to size for."
+    "--quant",
+    type=click.Choice(list(M_QUANT)),
+    default="Q4_K_M",
+    show_default=True,
+    help="GGUF quantization to size for",
 )
-@click.option("--search", default="", help="Optional text search, e.g. 'qwen coder'.")
-@click.option("--limit", type=int, default=40, show_default=True, help="Max candidate repos to evaluate.")
-@click.option("--tui", is_flag=True, default=False, help="Interactive slider UI (needs the 'tui' dependency group).")
-def main(ram, budget_pct, ctx, slots, runtime, kv8, library, quant, search, limit, tui):
+@click.option("--search", default="", help="Optional text search, e.g. 'qwen coder'")
+@click.option("--limit", type=int, default=40, show_default=True, help="Maximum repos to evaluate")
+@click.option(
+    "--no-cache",
+    is_flag=True,
+    default=False,
+    help="Ignore cached Hugging Face responses (1h TTL by default; override with TENSOR_TAMER_CACHE_TTL)",
+)
+@click.option("--tui", is_flag=True, default=False, help="Interactive table UI (needs the 'tui' dependency group)")
+def main(ram, budget_pct, ctx, slots, runtime, kv8, library, quant, search, limit, no_cache, tui):
+    if no_cache:
+        configure_cache(0)
     if ram is None:
         try:
             ram, source = detect_memory_gb()
@@ -214,7 +225,8 @@ def main(ram, budget_pct, ctx, slots, runtime, kv8, library, quant, search, limi
         return
 
     click.echo(
-        f"Budget: {budget_pct:.0%} x {ram:.1f} GB = {budget:.1f} GB | ctx={ctx} slots={slots} runtime={runtime} GB"
+        f"Budget: {budget_pct:.0%} of {ram:.1f} GB = {budget:.1f} GB · "
+        f"context {ctx} · slots {slots} · runtime {runtime} GB"
     )
     try:
         specs = collect_specs(library, search, limit, quant)
@@ -222,10 +234,10 @@ def main(ram, budget_pct, ctx, slots, runtime, kv8, library, quant, search, limi
         raise click.ClickException(f"failed to list models from Hugging Face: {exc}") from exc
     rows = [size_model(s, ctx=ctx, slots=slots, kv8=kv8, runtime=runtime, budget=budget) for s in specs]
     rows.sort(key=lambda r: (not r["fits"], r["needed"]))
-    click.echo(f"{'model':<55} {'W_GB':>7} {'KV_GB':>7} {'RAM_GB':>7}  verdict")
+    click.echo(f"{'Model':<55} {'W_GB':>7} {'KV_GB':>7} {'RAM_GB':>7}  Verdict")
     for r in rows[:20]:
         click.echo(
-            f"{r['repo']:<55} {r['W']:>7.1f} {r['KV']:>7.2f} {r['needed']:>7.1f}  {'FITS' if r['fits'] else 'over'}"
+            f"{r['repo']:<55} {r['W']:>7.1f} {r['KV']:>7.2f} {r['needed']:>7.1f}  {'FITS' if r['fits'] else 'OVER'}"
         )
     n_fit = sum(1 for r in rows if r["fits"])
     click.echo(f"\n{n_fit} of {len(rows)} candidates fit the budget.")

@@ -188,7 +188,7 @@ Worked on the 8 GB laptop from Example A (7B at Q4_K_M, llama.cpp, one user):
 1. Budget: \(0.85 \times 8 = 6.8\) GB. Leftover for KV: \(6.8 - 4.68 - 1.0 = 1.12\) GB.
 2. \(C_{\text{max}} = \frac{1.12 \times 10^9}{2 \times 28 \times 4 \times 128 \times 2} = \frac{1.12 \times 10^9}{57{,}344} \approx 19{,}500\) tokens.
 
-The card supports about 19K of context. Set 16K at the runtime flag (`-c` in llama.cpp, the context slider in LM Studio, `--max-model-len` in vLLM). Three rules when the number comes out lower than you need:
+The card supports about 19K of context. Set 16K at the runtime flag (`-c` in llama.cpp, `--context-length` in `lms load`, the context slider in LM Studio, `--max-model-len` in vLLM). Three rules when the number comes out lower than you need:
 
 - **Cut KV precision before context.** FP8 KV cache halves \(B_{\text{kv}}\) and doubles \(C_{\text{max}}\) on the same card. See [section 9](#9-when-things-go-wrong) for the full order.
 - **Know your workload's floor.** Below roughly 8K a coding assistant starts forgetting earlier parts of the file; below 4K, RAG payloads get truncated mid-schema. Context below the floor is a false economy.
@@ -474,6 +474,10 @@ uv run fit-models --ctx 16384 --slots 1 --runtime 1.0 --library gguf --search "q
 ```
 
 The memory pool is auto-detected (VRAM on a GPU PC via `nvidia-smi`, unified memory on a Mac via `sysctl`); pass `--ram` to override, `--budget-pct` to change the default 0.85, and `--tui` (with the `tui` dependency group) for an interactive slider view. In one paragraph: it queries the Hugging Face API for text-generation models in the chosen library (GGUF or MLX), sorted by downloads with an optional `--search` filter. For each repo it reads `config.json` (unwrapping `text_config` for VLMs, per section 4.1), skips repos without one on purpose, takes the exact quant file size from the repo listing when present (section 2.5) or falls back to $P \times b/8 \times m_{\text{quant}}$ (section 2.4), computes the KV cache with the section 4 formula, and prints a ranked table of $W$, KV, total, and a FITS/over verdict against $0.85 \times$ your memory pool (section 3). Remember `--ram` is the serving pool: VRAM on a GPU PC, unified memory on a Mac. `--library` defaults to `mlx` on macOS and `gguf` elsewhere. For an interactive view of the same table (budget/context knobs re-rank live, pick a model to see its serve command), run `uv run --group tui tensor-tamer tui` and choose "Fit models" — or `fit-models --tui` directly.
+
+> [!NOTE]
+> **Units.** Every number here is decimal GB ($10^9$ bytes), matching Hugging Face file sizes. Hardware is sold in binary GiB, so a "24 GB" Mac reports $24 \times 1024^3 = 25.77$ GB of pool — same memory, different unit. Do not "correct" the detected pool by dividing by 1.0737: that is the double-count warning from section 2.4. A second `fit-models` run inside the hour reads cached Hugging Face responses (`--no-cache` or `TENSOR_TAMER_CACHE_TTL=0` bypasses them).
+
 
 > [!TIP]
 > For a polished product instead of a reference script, try [llmfit](https://github.com/AlexsJones/llmfit): it auto-detects your hardware, ships a curated model catalog, picks the best quantization that fits automatically, and estimates tok/s. `fit-models` wins on live Hugging Face search (any model, any `--search`, exact file sizes) and on showing the full budget math per model — a good companion to this guide rather than a competitor. Run both on the same machine with the same budget and diff the shortlists: any disagreement is a case study in curated catalog vs. live file sizes.
