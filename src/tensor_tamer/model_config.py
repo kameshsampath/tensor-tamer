@@ -1,6 +1,7 @@
 # Copyright 2026 Kamesh Sampath (@kameshsampath) <kamesh.sampath@hotmail.com>
 # Licensed under the Apache License, Version 2.0 (see LICENSE).
 """model-config: inspect a Hugging Face model's config.json for LLM/VLM sizing."""
+
 from __future__ import annotations
 
 import json
@@ -12,14 +13,19 @@ from .fit_models import GUIDE
 from .hf import extract_sizing_specs, fetch_hf_config
 
 
-@click.command(help="Inspect a Hugging Face model's config.json for LLM/VLM sizing.",
-               epilog=f"Guide section 4.1: {GUIDE}")
+@click.command(
+    help="Inspect a Hugging Face model's config.json for LLM/VLM sizing.", epilog=f"Guide section 4.1: {GUIDE}"
+)
 @click.argument("model", required=False, metavar="MODEL")
 @click.option("--ref", default="main", show_default=True, help="Branch, tag, or commit SHA.")
 @click.option("--token", default=None, help="HF token for gated/private models (or set HF_TOKEN).")
 @click.option("--raw", is_flag=True, default=False, help="Print full raw config.json instead of extracted specs.")
-@click.option("--tui", is_flag=True, default=False,
-              help="Interactive search UI (needs the 'tui' dependency group). MODEL becomes the initial search.")
+@click.option(
+    "--tui",
+    is_flag=True,
+    default=False,
+    help="Interactive search UI (needs the 'tui' dependency group). MODEL becomes the initial search.",
+)
 def main(model: str | None, ref: str, token: str | None, raw: bool, tui: bool):
     token = token or os.environ.get("HF_TOKEN")
     if tui:
@@ -29,7 +35,7 @@ def main(model: str | None, ref: str, token: str | None, raw: bool, tui: bool):
             raise click.ClickException(
                 "the TUI needs the 'tui' dependency group: "
                 "uv run --group tui model-config --tui  (or: uvx --with textual --from git+... model-config --tui)"
-            )
+            ) from None
         run_config_tui(search=model or "", token=token, raw=raw)
         return
     if not model:
@@ -37,7 +43,7 @@ def main(model: str | None, ref: str, token: str | None, raw: bool, tui: bool):
     try:
         cfg = fetch_hf_config(model, ref=ref, token=token)
     except RuntimeError as exc:
-        raise click.ClickException(str(exc))
+        raise click.ClickException(str(exc)) from exc
     output = cfg if raw else extract_sizing_specs(cfg)
     click.echo(json.dumps(output, indent=2))
 

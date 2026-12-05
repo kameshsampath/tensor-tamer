@@ -1,6 +1,7 @@
 # Copyright 2026 Kamesh Sampath (@kameshsampath) <kamesh.sampath@hotmail.com>
 # Licensed under the Apache License, Version 2.0 (see LICENSE).
 """Shared Hugging Face API helpers (stdlib only) for the tensor-tamer CLIs."""
+
 from __future__ import annotations
 
 import json
@@ -19,10 +20,16 @@ def get_json(url: str, timeout: int = 30) -> dict | list:
 
 
 def hf_models(library: str, search: str, limit: int) -> list:
-    q = urllib.parse.urlencode({
-        "pipeline_tag": "text-generation", "library": library,
-        "sort": "downloads", "direction": -1, "limit": limit, **({"search": search} if search else {}),
-    })
+    q = urllib.parse.urlencode(
+        {
+            "pipeline_tag": "text-generation",
+            "library": library,
+            "sort": "downloads",
+            "direction": -1,
+            "limit": limit,
+            **({"search": search} if search else {}),
+        }
+    )
     return get_json(f"{HF}/api/models?{q}")
 
 
@@ -70,9 +77,7 @@ def extract_sizing_specs(cfg: dict) -> dict:
 
     archs = cfg.get("architectures") or []
     kv_bytes_per_token_fp16 = (
-        2 * layers * kv_heads * head_dim * 2
-        if all(v is not None for v in (layers, kv_heads, head_dim))
-        else None
+        2 * layers * kv_heads * head_dim * 2 if all(v is not None for v in (layers, kv_heads, head_dim)) else None
     )
 
     return {

@@ -27,7 +27,7 @@ uv run model-config Qwen/Qwen2.5-Coder-7B-Instruct
 ```
 
 > [!NOTE]
-> The core CLIs need only `click`. The heavy ML stack (torch etc.) lives in the optional `notebooks` group (`uv sync --group notebooks`, for local notebooks — the `notebooks/` dir is git-ignored), and the TUI in the `tui` group (`uv run --group tui fit-models --tui`, or `uvx --with textual --from git+... fit-models --tui`).
+> The core CLIs need only `click`. The heavy ML stack (torch etc.) lives in the optional `notebooks` group (`uv sync --group notebooks`, for local notebooks — the `notebooks/` dir is git-ignored), and the TUIs in the `tui` group. One menu launches both tools: `uv run --group tui tensor-tamer tui` (or per-tool: `fit-models --tui`, `model-config --tui`; via uvx add `--with textual`).
 
 ## Docs
 

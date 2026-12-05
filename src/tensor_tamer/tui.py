@@ -1,36 +1,56 @@
 # Copyright 2026 Kamesh Sampath (@kameshsampath) <kamesh.sampath@hotmail.com>
 # Licensed under the Apache License, Version 2.0 (see LICENSE).
-"""Interactive TUI for fit-models. Requires the 'tui' dependency group (textual).
+"""Interactive TUI screen for fit-models. Requires the 'tui' dependency group (textual).
 
 Numeric knobs are validated Inputs (textual has no slider widget); every change
 re-ranks the table locally from cached model specs — no network re-fetch.
+Usable standalone via `fit-models --tui` (FitModelsApp) or from the menu
+(`tensor-tamer tui`) as a pushed screen.
 """
+
 from __future__ import annotations
 
+from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, DataTable, Header, Footer, Input, Label, LoadingIndicator, Select, Static, Switch
-from rich.text import Text
+from textual.screen import Screen
+from textual.widgets import Button, DataTable, Footer, Header, Input, Label, LoadingIndicator, Select, Static, Switch
 
 from .fit_models import M_QUANT, collect_specs, size_model
 
+SCREEN_CSS = """
+#controls { height: auto; padding: 0 1; }
+.row { height: auto; }
+Label { width: auto; padding: 0 1; }
+Input { width: 10; }
+DataTable { height: 1fr; }
+#details { height: auto; padding: 0 1; color: $text-muted; }
+#status { height: auto; padding: 0 1; color: $accent; }
+#loading { height: 1; display: none; }
+"""
 
-class FitModelsApp(App):
+
+class FitModelsScreen(Screen):
     """Budget knobs drive the verdicts; the model table re-ranks live."""
 
-    CSS = """
-    #controls { height: auto; padding: 0 1; }
-    .row { height: auto; }
-    Label { width: auto; padding: 0 1; }
-    Input { width: 10; }
-    DataTable { height: 1fr; }
-    #details { height: auto; padding: 0 1; color: $text-muted; }
-    #loading { height: 1; display: none; }
-    """
+    CSS = SCREEN_CSS
+    BINDINGS = [("escape", "back", "Back")]
 
-    def __init__(self, *, ram: float, budget_pct: float, ctx: int, slots: int, runtime: float,
-                 kv8: bool, library: str, quant: str, search: str, limit: int):
+    def __init__(
+        self,
+        *,
+        ram: float,
+        budget_pct: float,
+        ctx: int,
+        slots: int,
+        runtime: float,
+        kv8: bool,
+        library: str,
+        quant: str,
+        search: str,
+        limit: int,
+    ):
         super().__init__()
         self.ram = ram
         self.library = library
@@ -47,6 +67,7 @@ class FitModelsApp(App):
             with Horizontal(classes="row"):
                 yield Input(value=self.search, placeholder="search, e.g. 'qwen coder'", id="search")
                 yield Button("Search", id="search-btn")
+                yield Button("Back", id="back-btn")
                 yield Select([("gguf", "gguf"), ("mlx", "mlx")], value=self.library, id="library")
                 yield Select([(q, q) for q in M_QUANT], value=i["quant"], id="quant")
             with Horizontal(classes="row"):
@@ -63,6 +84,7 @@ class FitModelsApp(App):
         yield LoadingIndicator(id="loading")
         yield DataTable(id="table")
         yield Static("", id="details")
+        yield Label("", id="status")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -70,6 +92,10 @@ class FitModelsApp(App):
         table.add_columns("model", "W_GB", "KV_GB", "RAM_GB", "verdict")
         table.cursor_type = "row"
         self.load_models()
+
+    def action_back(self) -> None:
+        if len(self.app.screen_stack) > 1:
+            self.app.pop_screen()
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
         p = self._params()
@@ -79,8 +105,10 @@ class FitModelsApp(App):
         if self.library == "mlx":
             hint = f"serve: mlx_lm / LM Studio with {repo}  |  quick test: mlx_lm.generate --model {repo}"
         else:
-            hint = (f"serve: lms load {repo} --context-length {p['ctx']}   "
-                    f"(ollama: Modelfile 'PARAMETER num_ctx {p['ctx']}')")
+            hint = (
+                f"serve: lms load {repo} --context-length {p['ctx']}   "
+                f"(ollama: Modelfile 'PARAMETER num_ctx {p['ctx']}')"
+            )
         self.query_one("#details", Static).update(hint)
 
     @work(exclusive=True, thread=True)
@@ -102,7 +130,7 @@ class FitModelsApp(App):
     def _num(self, wid: str, cast, fallback, lo=None, hi=None):
         try:
             v = cast(self.query_one(f"#{wid}", Input).value)
-        except (ValueError, TypeError):
+        except ValueError, TypeError:
             return fallback
         if lo is not None:
             v = max(lo, v)
@@ -124,22 +152,28 @@ class FitModelsApp(App):
         p = self._params()
         quant = self.query_one("#quant", Select).value
         budget = p["budget_pct"] * self.ram
-        rows = [size_model(s, ctx=p["ctx"], slots=p["slots"], kv8=p["kv8"],
-                           runtime=p["runtime"], budget=budget) for s in self.specs]
+        rows = [
+            size_model(s, ctx=p["ctx"], slots=p["slots"], kv8=p["kv8"], runtime=p["runtime"], budget=budget)
+            for s in self.specs
+        ]
         rows.sort(key=lambda r: (not r["fits"], r["needed"]))
         table = self.query_one("#table", DataTable)
         table.clear()
         for r in rows[:50]:
             verdict = Text("FITS", style="bold green") if r["fits"] else Text("over", style="red")
             table.add_row(r["repo"], f"{r['W']:.1f}", f"{r['KV']:.2f}", f"{r['needed']:.1f}", verdict, key=r["repo"])
-        self.sub_title = (f"budget {p['budget_pct']:.0%} x {self.ram:.1f} GB = {budget:.1f} GB | "
-                          f"ctx={p['ctx']} slots={p['slots']} runtime={p['runtime']} GB quant={quant} | "
-                          f"{sum(1 for r in rows if r['fits'])} of {len(rows)} fit")
+        self.query_one("#status", Label).update(
+            f"budget {p['budget_pct']:.0%} x {self.ram:.1f} GB = {budget:.1f} GB | "
+            f"ctx={p['ctx']} slots={p['slots']} runtime={p['runtime']} GB quant={quant} | "
+            f"{sum(1 for r in rows if r['fits'])} of {len(rows)} fit"
+        )
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "search-btn":
             self.search = self.query_one("#search", Input).value
             self.load_models()
+        elif event.button.id == "back-btn":
+            self.action_back()
 
     def on_input_changed(self, event: Input.Changed) -> None:
         self.refresh_table()
@@ -151,6 +185,17 @@ class FitModelsApp(App):
         if event.select.id == "library":
             self.library = event.value
         self.load_models()  # library/quant change what gets fetched and W
+
+
+class FitModelsApp(App):
+    """Standalone wrapper so `fit-models --tui` keeps working."""
+
+    def __init__(self, **kwargs):
+        super().__init__()
+        self._kwargs = kwargs
+
+    def on_mount(self) -> None:
+        self.push_screen(FitModelsScreen(**self._kwargs))
 
 
 def run_tui(**kwargs) -> None:

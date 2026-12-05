@@ -214,7 +214,7 @@ These are heuristic ranges per engine per GPU, not scalars. The runtime term dep
 
 ### Example A: 7B on a developer laptop
 
-**Model:** [Qwen/Qwen2.5-Coder-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct)  
+**Model:** [Qwen/Qwen2.5-Coder-7B-Instruct](https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct)
 **Target:** 16 GB MacBook Air, Q4\_K\_M, one user, 32K context, FP16 KV cache.
 
 This is the most common private AI starting point: no GPU, no server, just a laptop. We solve the master equation term by term. On a Mac the budget is unified memory; on a PC with a GPU, budget VRAM instead and see the variants below.
@@ -305,7 +305,7 @@ Two notes for this class of machine. If VRAM runs short, llama.cpp can keep some
 
 ### Example B: 70B on a workstation
 
-**Model:** [meta-llama/Llama-3.1-70B-Instruct](https://huggingface.co/meta-llama/Llama-3.1-70B-Instruct)  
+**Model:** [meta-llama/Llama-3.1-70B-Instruct](https://huggingface.co/meta-llama/Llama-3.1-70B-Instruct)
 **Target:** M4 Max with 128 GB unified memory, Q4\_K\_M via MLX or llama.cpp, one user, 32K context, FP16 KV cache.
 
 **Step 1: read the config.** From `config.json`: \(L = 80\) layers, \(n_{\text{kv}} = 8\) KV heads, \(d_{\text{head}} = 128\).
@@ -343,7 +343,7 @@ $$
 
 ### Example C: 405B on eight H100s
 
-**Model:** [meta-llama/Llama-3.1-405B-Instruct](https://huggingface.co/meta-llama/Llama-3.1-405B-Instruct)  
+**Model:** [meta-llama/Llama-3.1-405B-Instruct](https://huggingface.co/meta-llama/Llama-3.1-405B-Instruct)
 **Target:** 8× NVIDIA H100 SXM 80 GB (640 GB total), FP8 weights, vLLM with tensor parallelism (TP=8), 64 concurrent users at 16K context, FP8 KV cache.
 
 **Step 1: read the config.** The 405B model has \(L = 126\) layers, \(n_{\text{kv}} = 8\) KV heads, \(d_{\text{head}} = 128\). Eight KV heads, not sixteen. Getting this wrong doubles your KV estimate and your hardware bill.
@@ -392,7 +392,7 @@ If FP8 weights are a hard requirement, use two nodes. If not, 4-bit weights plus
 
 ### Example D: MoE models
 
-**Model:** [deepseek-ai/DeepSeek-V3](https://huggingface.co/deepseek-ai/DeepSeek-V3) (671B total, 37B active)  
+**Model:** [deepseek-ai/DeepSeek-V3](https://huggingface.co/deepseek-ai/DeepSeek-V3) (671B total, 37B active)
 **Target:** the master equation, with one twist.
 
 Mixture-of-Experts models split the equation in two. Weight memory follows *total* parameters. Speed follows *active* parameters.

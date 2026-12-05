@@ -26,6 +26,7 @@ build-backend = "uv_build"
 dev = [
     "ipykernel>=7.4.0",
     "jupytext>=1.19.7",
+    "ruff>=0.17.6",
 ]
 # Heavy ML stack, only for the local notebooks (ignored by git):
 #   uv sync --group notebooks
@@ -40,3 +41,9 @@ notebooks = [
 tui = [
     "textual>=6.0",
 ]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]

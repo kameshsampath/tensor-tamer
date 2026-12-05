@@ -1,38 +1,43 @@
 # Copyright 2026 Kamesh Sampath (@kameshsampath) <kamesh.sampath@hotmail.com>
 # Licensed under the Apache License, Version 2.0 (see LICENSE).
-"""Interactive model-config UI: search HF, browse a paginated list, inspect config.json.
+"""Interactive model-config screen: search HF, browse a paginated list, inspect config.json.
 
 Requires the 'tui' dependency group (textual). The CLI output is unchanged;
-this app shows the same extracted specs as model-config.
+this screen shows the same extracted specs as `model-config`.
 """
+
 from __future__ import annotations
 
 import json
 
+from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, DataTable, Header, Footer, Input, Label, LoadingIndicator, Static
-from rich.text import Text
+from textual.screen import Screen
+from textual.widgets import Button, DataTable, Footer, Header, Input, Label, LoadingIndicator, Static
 
 from .hf import extract_sizing_specs, fetch_hf_config, hf_models
 
 PAGE = 25
 FETCH_LIMIT = 200
 
+SCREEN_CSS = """
+#controls { height: auto; padding: 0 1; }
+.row { height: auto; }
+Label { width: auto; padding: 0 1; }
+Input { width: 30; }
+DataTable { height: 1fr; }
+#details { height: auto; max-height: 40%; padding: 0 1; overflow-y: auto; }
+#loading { height: 1; display: none; }
+"""
 
-class ModelConfigApp(App):
+
+class ModelConfigScreen(Screen):
     """Search Hugging Face, pick a model, see its sizing specs."""
 
-    CSS = """
-    #controls { height: auto; padding: 0 1; }
-    .row { height: auto; }
-    Label { width: auto; padding: 0 1; }
-    Input { width: 30; }
-    DataTable { height: 1fr; }
-    #details { height: auto; max-height: 40%; padding: 0 1; overflow-y: auto; }
-    #loading { height: 1; display: none; }
-    """
+    CSS = SCREEN_CSS
+    BINDINGS = [("escape", "back", "Back")]
 
     def __init__(self, *, search: str = "", token: str | None = None, raw: bool = False):
         super().__init__()
@@ -48,6 +53,7 @@ class ModelConfigApp(App):
             with Horizontal(classes="row"):
                 yield Input(value=self.search, placeholder="search models, e.g. 'qwen coder'", id="search")
                 yield Button("Search", id="search-btn")
+                yield Button("Back", id="back-btn")
                 yield Button("Prev", id="prev")
                 yield Button("Next", id="next")
                 yield Label("", id="page-label")
@@ -61,6 +67,10 @@ class ModelConfigApp(App):
         table.add_columns("model", "downloads")
         table.cursor_type = "row"
         self.search_models()
+
+    def action_back(self) -> None:
+        if len(self.app.screen_stack) > 1:
+            self.app.pop_screen()
 
     @work(exclusive=True, thread=True)
     def search_models(self) -> None:
@@ -103,7 +113,7 @@ class ModelConfigApp(App):
         table = self.query_one("#table", DataTable)
         table.clear()
         start = self.page * PAGE
-        for m in self.models[start:start + PAGE]:
+        for m in self.models[start : start + PAGE]:
             table.add_row(m.get("id", "?"), str(m.get("downloads", "?")), key=m.get("id"))
         pages = max(1, (len(self.models) + PAGE - 1) // PAGE)
         self.query_one("#page-label", Label).update(f"page {self.page + 1}/{pages} ({len(self.models)} models)")
@@ -112,6 +122,8 @@ class ModelConfigApp(App):
         if event.button.id == "search-btn":
             self.search = self.query_one("#search", Input).value
             self.search_models()
+        elif event.button.id == "back-btn":
+            self.action_back()
         elif event.button.id == "prev":
             self.page = max(0, self.page - 1)
             self.refresh_table()
@@ -124,6 +136,17 @@ class ModelConfigApp(App):
         repo = str(event.row_key.value) if event.row_key else ""
         if repo:
             self.load_config(repo)
+
+
+class ModelConfigApp(App):
+    """Standalone wrapper so `model-config --tui` keeps working."""
+
+    def __init__(self, **kwargs):
+        super().__init__()
+        self._kwargs = kwargs
+
+    def on_mount(self) -> None:
+        self.push_screen(ModelConfigScreen(**self._kwargs))
 
 
 def run_config_tui(**kwargs) -> None:
